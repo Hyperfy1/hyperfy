@@ -1,0 +1,48 @@
+name: Verify Cloudflare token
+
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    environment: Production
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check Workers API access (read only)
+        shell: python
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          import http.client
+          import json
+          import os
+          import re
+          import sys
+
+          token = os.environ.get("CF_TOKEN", "")
+          account = os.environ.get("CF_ACCOUNT", "")
+          if not token or any(not 33 <= ord(c) <= 126 for c in token):
+              sys.exit("Missing or malformed CLOUDFLARE_API_TOKEN in Production.")
+          if not re.fullmatch(r"[a-fA-F0-9]{32}", account):
+              sys.exit("CLOUDFLARE_ACCOUNT_ID must be a 32-character hexadecimal ID.")
+
+          # Fixed HTTPS host; redirects are not followed. Never print the API body.
+          conn = http.client.HTTPSConnection("api.cloudflare.com", timeout=20)
+          try:
+              conn.request("GET", f"/client/v4/accounts/{account}/workers/scripts",
+                           headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+              response = conn.getresponse()
+              if response.status != 200:
+                  sys.exit(f"Workers API returned HTTP {response.status}; check account, token scope, or service status.")
+              data = json.load(response)
+              if not isinstance(data, dict) or data.get("success") is not True or not isinstance(data.get("result"), list):
+                  sys.exit("Workers API did not return a successful script-list response.")
+          except (OSError, http.client.HTTPException, ValueError):
+              sys.exit("Cloudflare connection or response decoding failed.")
+          finally:
+              conn.close()
+          print("Verified: token can list Workers for the configured account. Deploy permission was not tested.")
