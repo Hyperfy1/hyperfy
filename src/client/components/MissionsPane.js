@@ -23,9 +23,14 @@ export function MissionsPane({ world, hidden, onOpenUpgrade }) {
   useEffect(() => {
     const onProg = data => setProgression(data)
     const onBill = data => setBilling(data)
+    const requestProgression = () => world.network.send('progressionRequest')
+
     world.on('progression', onProg)
     world.on('billing', onBill)
+    requestProgression()
+    const refreshInterval = setInterval(requestProgression, 60_000)
     return () => {
+      clearInterval(refreshInterval)
       world.off('progression', onProg)
       world.off('billing', onBill)
     }

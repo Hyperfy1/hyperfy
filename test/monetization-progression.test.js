@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import Database from 'better-sqlite3'
+import Knex from 'knex'
 import {
   canExplore,
   canBuildAndHost,
@@ -22,6 +23,7 @@ import {
   TIER_THRESHOLDS,
 } from '../src/core/progression.js'
 import { packets } from '../src/core/packets.js'
+import { claimMissionForUser } from '../src/server/missionClaims.js'
 
 test('Billing & Entitlements: Explorer and Trial Access', () => {
   // Free user
@@ -148,6 +150,22 @@ test('Daily and weekly mission claims reset by UTC cycle', () => {
 
   assert.equal(getMissionCycleKey(daily, monday), 'daily:2026-12-14')
   assert.equal(getMissionCycleKey(weekly, monday), 'weekly:2026-12-14')
+  assert.equal(
+    getCurrentMissionProgress(
+      { [daily.id]: { claimed: true, claimedAt: monday.toISOString() } },
+      daily,
+      monday
+    ).claimed,
+    true
+  )
+  assert.equal(
+    getCurrentMissionProgress(
+      { [daily.id]: { claimed: true, claimedAt: monday.toISOString() } },
+      daily,
+      nextDay
+    ).claimed,
+    false
+  )
 
   const dailyClaim = claimMissionReward({}, daily.id, monday)
   assert.equal(dailyClaim.success, true)
@@ -170,6 +188,62 @@ test('Daily and weekly mission claims reset by UTC cycle', () => {
   assert.equal(getCurrentMissionProgress(missionProgress, weekly, monday).claimed, true)
   assert.equal(getCurrentMissionProgress(missionProgress, weekly, nextDay).claimed, true)
   assert.equal(getCurrentMissionProgress(missionProgress, weekly, nextMonday).claimed, false)
+})
+
+test('Concurrent mission claims preserve each XP reward', async () => {
+  const db = Knex({
+    client: 'better-sqlite3',
+    connection: { filename: ':memory:' },
+    useNullAsDefault: true,
+  })
+  try {
+    await db.schema.createTable('users', table => {
+      table.string('id').primary()
+      table.integer('xp').notNullable()
+      table.integer('tier').notNullable()
+      table.text('unlockedCosmetics')
+      table.text('missionProgress')
+    })
+    await db('users').insert([
+      {
+        id: 'user_test',
+        xp: 0,
+        tier: 1,
+        unlockedCosmetics: JSON.stringify(['badge_initiate']),
+        missionProgress: JSON.stringify({}),
+      },
+      {
+        id: 'user_race',
+        xp: 0,
+        tier: 1,
+        unlockedCosmetics: JSON.stringify(['badge_initiate']),
+        missionProgress: JSON.stringify({}),
+      },
+    ])
+
+    const date = new Date('2026-12-14T12:00:00.000Z')
+    const results = await Promise.all([
+      claimMissionForUser(db, 'user_test', 'daily_explore', date),
+      claimMissionForUser(db, 'user_test', 'weekly_overdrive', date),
+    ])
+    const user = await db('users').where('id', 'user_test').first()
+
+    assert.ok(results.every(result => result.success))
+    assert.equal(user.xp, 450)
+    const missionProgress = JSON.parse(user.missionProgress)
+    assert.equal(missionProgress.daily_explore.claimed, true)
+    assert.equal(missionProgress.weekly_overdrive.claimed, true)
+
+    const duplicateResults = await Promise.all([
+      claimMissionForUser(db, 'user_race', 'daily_explore', date),
+      claimMissionForUser(db, 'user_race', 'daily_explore', date),
+    ])
+    const duplicateUser = await db('users').where('id', 'user_race').first()
+    assert.equal(duplicateResults.filter(result => result.success).length, 1)
+    assert.equal(duplicateUser.xp, MISSIONS.find(mission => mission.id === 'daily_explore').xp)
+  } finally {
+    await db.destroy()
+  }
 })
 
 test('Cosmetics & Badges System', () => {
@@ -202,6 +276,7 @@ test('Network Packets Definition', () => {
   assert.ok(packets.includes('claimMission'))
   assert.ok(packets.includes('equipCosmetic'))
   assert.ok(packets.includes('startTrial'))
+  assert.ok(packets.includes('progressionRequest'))
 })
 
 test('Database Migration 19 Integrity', () => {

@@ -17,14 +17,11 @@ import {
 } from '../billing'
 import {
   getProgressionStatus,
-  getCurrentMissionProgress,
-  getMissionCycleKey,
-  calculateTier,
-  MISSIONS,
   COSMETIC_ITEMS,
   formatHighIntensityEvent,
   STORYLINE,
 } from '../progression'
+import { claimMissionForUser } from '../../server/missionClaims'
 
 const SAVE_INTERVAL = parseInt(process.env.SAVE_INTERVAL || '60') // seconds
 const PING_RATE = 10 // seconds
@@ -693,69 +690,9 @@ export class ServerNetwork extends System {
   onClaimMission = async (socket, missionId) => {
     const user = socket.user
     if (!user) return
-    const mission = MISSIONS.find(m => m.id === missionId)
-    if (!mission) return
-
-    let missionProgress = {}
-    try {
-      missionProgress =
-        typeof user.missionProgress === 'string'
-          ? JSON.parse(user.missionProgress)
-          : user.missionProgress || {}
-    } catch {
-      missionProgress = {}
-    }
-
-    const claimedAt = moment()
-    const currentProg = getCurrentMissionProgress(missionProgress, mission, claimedAt.toDate())
-    if (currentProg.claimed) return // already claimed
-
-    // Mark completed and claimed
-    missionProgress[missionId] = {
-      progress: Math.max(currentProg.progress, mission.target),
-      completed: true,
-      claimed: true,
-      cycle: getMissionCycleKey(mission, claimedAt.toDate()),
-      claimedAt: claimedAt.toISOString(),
-    }
-
-    // Award XP
-    const newXp = (user.xp || 0) + mission.xp
-    user.xp = newXp
-
-    // Check tier advancement
-    const tierInfo = calculateTier(newXp)
-    user.tier = tierInfo.tier
-
-    // Unlock cosmetic if mission provides one or tier provides one
-    let unlocked = []
-    try {
-      unlocked =
-        typeof user.unlockedCosmetics === 'string'
-          ? JSON.parse(user.unlockedCosmetics)
-          : user.unlockedCosmetics || []
-    } catch {
-      unlocked = []
-    }
-
-    const rewardId = mission.rewardId || mission.rewardItem
-    if (rewardId && !unlocked.includes(rewardId)) {
-      unlocked.push(rewardId)
-    }
-    if (tierInfo.rewardId && !unlocked.includes(tierInfo.rewardId)) {
-      unlocked.push(tierInfo.rewardId)
-    }
-
-    user.unlockedCosmetics = unlocked
-    user.missionProgress = missionProgress
-
-    // Persist to database
-    await this.db('users').where('id', user.id).update({
-      xp: user.xp,
-      tier: user.tier,
-      unlockedCosmetics: JSON.stringify(unlocked),
-      missionProgress: JSON.stringify(missionProgress),
-    })
+    const result = await claimMissionForUser(this.db, user.id, missionId)
+    if (!result.success) return
+    Object.assign(user, result.user)
 
     // Send updated progression to client
     const progression = getProgressionStatus(user)
@@ -766,16 +703,21 @@ export class ServerNetwork extends System {
       id: uuid(),
       from: null,
       fromId: null,
-      body: formatHighIntensityEvent('mission_claimed', { title: mission.title }),
+      body: formatHighIntensityEvent('mission_claimed', { title: result.mission.title }),
       createdAt: moment().toISOString(),
     })
     socket.send('chatAdded', {
       id: uuid(),
       from: null,
       fromId: null,
-      body: formatHighIntensityEvent('xp_gain', { amount: mission.xp }),
+      body: formatHighIntensityEvent('xp_gain', { amount: result.mission.xp }),
       createdAt: moment().toISOString(),
     })
+  }
+
+  onProgressionRequest = socket => {
+    if (!socket.user) return
+    socket.send('progressionUpdate', getProgressionStatus(socket.user))
   }
 
   onEquipCosmetic = async (socket, cosmeticId) => {

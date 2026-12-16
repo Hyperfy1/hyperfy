@@ -286,10 +286,20 @@ export function getMissionCycleKey(mission, date = new Date()) {
 export function getCurrentMissionProgress(missionProgress, mission, date = new Date()) {
   const progress = missionProgress?.[mission.id]
   const cycle = getMissionCycleKey(mission, date)
-  if (cycle && progress?.cycle !== cycle) {
+  if (!cycle || !progress) {
+    return progress || { progress: 0, completed: false, claimed: false }
+  }
+  let progressCycle = progress.cycle
+  if (!progressCycle && progress.claimed && progress.claimedAt) {
+    const claimedAt = new Date(progress.claimedAt)
+    if (!Number.isNaN(claimedAt.getTime())) {
+      progressCycle = getMissionCycleKey(mission, claimedAt)
+    }
+  }
+  if (progressCycle !== cycle) {
     return { progress: 0, completed: false, claimed: false }
   }
-  return progress || { progress: 0, completed: false, claimed: false }
+  return progress
 }
 
 /**
@@ -381,11 +391,13 @@ export function claimMissionReward(progression = {}, missionId, date = new Date(
     }
   }
 
+  const cycle = getMissionCycleKey(mission, date)
   currentMissionProgress[missionId] = {
     progress: mission.target,
     completed: true,
     claimed: true,
-    cycle: getMissionCycleKey(mission, date),
+    ...(cycle ? { cycle } : {}),
+    claimedAt: date.toISOString(),
   }
 
   return {

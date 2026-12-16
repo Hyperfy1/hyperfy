@@ -33,6 +33,7 @@ const names = [
   'claimMission',
   'equipCosmetic',
   'startTrial',
+  'progressionRequest',
 ]
 
 const byName = {}

@@ -9,13 +9,11 @@ import {
 } from '../core/billing'
 import {
   getProgressionStatus,
-  getCurrentMissionProgress,
-  getMissionCycleKey,
-  calculateTier,
   MISSIONS,
   COSMETIC_ITEMS,
   STORYLINE,
 } from '../core/progression'
+import { claimMissionForUser } from './missionClaims'
 
 export async function registerMonetizationRoutes(fastify, { db, world }) {
   // Helper to extract authenticated user
@@ -149,66 +147,14 @@ export async function registerMonetizationRoutes(fastify, { db, world }) {
     const mission = MISSIONS.find(m => m.id === missionId)
     if (!mission) return reply.code(404).send({ error: 'Mission not found' })
 
-    let missionProgress = {}
-    try {
-      missionProgress =
-        typeof user.missionProgress === 'string'
-          ? JSON.parse(user.missionProgress)
-          : user.missionProgress || {}
-    } catch {
-      missionProgress = {}
-    }
-
-    const claimedAt = new Date()
-    const currentProg = getCurrentMissionProgress(missionProgress, mission, claimedAt)
-    if (currentProg.claimed) {
-      return reply.code(400).send({ error: 'Mission already claimed' })
-    }
-
-    missionProgress[missionId] = {
-      progress: Math.max(currentProg.progress, mission.target),
-      completed: true,
-      claimed: true,
-      cycle: getMissionCycleKey(mission, claimedAt),
-      claimedAt: claimedAt.toISOString(),
-    }
-
-    const newXp = (user.xp || 0) + mission.xp
-    user.xp = newXp
-    const tierInfo = calculateTier(newXp)
-    user.tier = tierInfo.tier
-
-    let unlocked = []
-    try {
-      unlocked =
-        typeof user.unlockedCosmetics === 'string'
-          ? JSON.parse(user.unlockedCosmetics)
-          : user.unlockedCosmetics || []
-    } catch {
-      unlocked = []
-    }
-
-    if (mission.rewardItem && !unlocked.includes(mission.rewardItem)) {
-      unlocked.push(mission.rewardItem)
-    }
-    if (tierInfo.rewardId && !unlocked.includes(tierInfo.rewardId)) {
-      unlocked.push(tierInfo.rewardId)
-    }
-
-    user.unlockedCosmetics = JSON.stringify(unlocked)
-    user.missionProgress = JSON.stringify(missionProgress)
-
-    await db('users').where('id', user.id).update({
-      xp: user.xp,
-      tier: user.tier,
-      unlockedCosmetics: user.unlockedCosmetics,
-      missionProgress: user.missionProgress,
-    })
+    const result = await claimMissionForUser(db, user.id, missionId)
+    if (!result.success) return reply.code(400).send({ error: result.reason })
+    Object.assign(user, result.user)
 
     return {
       success: true,
       progression: getProgressionStatus(user),
-      claimedMission: mission,
+      claimedMission: result.mission,
     }
   })
 
