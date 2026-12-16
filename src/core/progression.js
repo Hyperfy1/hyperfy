@@ -269,10 +269,33 @@ export function calculateTier(xp = 0) {
   }
 }
 
+export function getMissionCycleKey(mission, date = new Date()) {
+  if (mission.type === 'daily') {
+    return `daily:${date.toISOString().slice(0, 10)}`
+  }
+  if (mission.type === 'weekly') {
+    const weekStart = new Date(date)
+    weekStart.setUTCHours(0, 0, 0, 0)
+    const daysSinceMonday = (weekStart.getUTCDay() + 6) % 7
+    weekStart.setUTCDate(weekStart.getUTCDate() - daysSinceMonday)
+    return `weekly:${weekStart.toISOString().slice(0, 10)}`
+  }
+  return null
+}
+
+export function getCurrentMissionProgress(missionProgress, mission, date = new Date()) {
+  const progress = missionProgress?.[mission.id]
+  const cycle = getMissionCycleKey(mission, date)
+  if (cycle && progress?.cycle !== cycle) {
+    return { progress: 0, completed: false, claimed: false }
+  }
+  return progress || { progress: 0, completed: false, claimed: false }
+}
+
 /**
  * Formats full progression status for serialization
  */
-export function getProgressionStatus(user = {}) {
+export function getProgressionStatus(user = {}, date = new Date()) {
   const xp = user.xp || 0
   const tierInfo = calculateTier(xp)
 
@@ -305,7 +328,7 @@ export function getProgressionStatus(user = {}) {
 
   // Map missions with user completion state
   const activeMissions = MISSIONS.map(mission => {
-    const prog = missionProgress[mission.id] || { progress: 0, completed: false, claimed: false }
+    const prog = getCurrentMissionProgress(missionProgress, mission, date)
     return {
       ...mission,
       progress: prog.progress || 0,
@@ -330,14 +353,14 @@ export function getProgressionStatus(user = {}) {
 /**
  * Claims a mission reward and returns the updated progression state
  */
-export function claimMissionReward(progression = {}, missionId) {
+export function claimMissionReward(progression = {}, missionId, date = new Date()) {
   const mission = MISSIONS.find(m => m.id === missionId)
   if (!mission) {
     return { success: false, reason: 'Mission not found' }
   }
 
   const currentMissionProgress = { ...(progression.missionProgress || {}) }
-  const existing = currentMissionProgress[missionId]
+  const existing = getCurrentMissionProgress(currentMissionProgress, mission, date)
   if (existing?.claimed) {
     return { success: false, reason: 'Mission already claimed' }
   }
@@ -362,6 +385,7 @@ export function claimMissionReward(progression = {}, missionId) {
     progress: mission.target,
     completed: true,
     claimed: true,
+    cycle: getMissionCycleKey(mission, date),
   }
 
   return {

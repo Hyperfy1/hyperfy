@@ -9,6 +9,8 @@ import {
 } from '../core/billing'
 import {
   getProgressionStatus,
+  getCurrentMissionProgress,
+  getMissionCycleKey,
   calculateTier,
   MISSIONS,
   COSMETIC_ITEMS,
@@ -157,7 +159,8 @@ export async function registerMonetizationRoutes(fastify, { db, world }) {
       missionProgress = {}
     }
 
-    const currentProg = missionProgress[missionId] || { progress: 0, completed: false, claimed: false }
+    const claimedAt = new Date()
+    const currentProg = getCurrentMissionProgress(missionProgress, mission, claimedAt)
     if (currentProg.claimed) {
       return reply.code(400).send({ error: 'Mission already claimed' })
     }
@@ -166,7 +169,8 @@ export async function registerMonetizationRoutes(fastify, { db, world }) {
       progress: Math.max(currentProg.progress, mission.target),
       completed: true,
       claimed: true,
-      claimedAt: new Date().toISOString(),
+      cycle: getMissionCycleKey(mission, claimedAt),
+      claimedAt: claimedAt.toISOString(),
     }
 
     const newXp = (user.xp || 0) + mission.xp
