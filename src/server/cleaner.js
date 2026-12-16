@@ -94,7 +94,7 @@ class Cleaner {
       console.log(`[clean] ${assetsToDelete.size} assets can be deleted`)
       if (!dryrun) {
         console.log(`[clean] ${assetsToDelete.size} assets deleted`)
-        await assets.delete(assetsToDelete)
+        await assets.delete([...assetsToDelete])
       }
     }
     console.log('[clean] complete')

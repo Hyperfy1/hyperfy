@@ -14,6 +14,8 @@ import {
 import {
   calculateTier,
   claimMissionReward,
+  getCurrentMissionProgress,
+  getMissionCycleKey,
   MISSIONS,
   COSMETIC_ITEMS,
   STORYLINE,
@@ -135,6 +137,39 @@ test('Progression Missions & Family-Safe Grinding', () => {
   const resultWeekly = claimMissionReward(result1.progression, 'weekly_overdrive')
   assert.ok(resultWeekly.success)
   assert.ok(resultWeekly.progression.unlockedCosmetics.includes('badge_overdrive'))
+})
+
+test('Daily and weekly mission claims reset by UTC cycle', () => {
+  const monday = new Date('2026-12-14T12:00:00.000Z')
+  const nextDay = new Date('2026-12-15T12:00:00.000Z')
+  const nextMonday = new Date('2026-12-21T12:00:00.000Z')
+  const daily = MISSIONS.find(mission => mission.id === 'daily_explore')
+  const weekly = MISSIONS.find(mission => mission.id === 'weekly_overdrive')
+
+  assert.equal(getMissionCycleKey(daily, monday), 'daily:2026-12-14')
+  assert.equal(getMissionCycleKey(weekly, monday), 'weekly:2026-12-14')
+
+  const dailyClaim = claimMissionReward({}, daily.id, monday)
+  assert.equal(dailyClaim.success, true)
+  assert.equal(claimMissionReward(dailyClaim.progression, daily.id, monday).success, false)
+  assert.equal(claimMissionReward(dailyClaim.progression, daily.id, nextDay).success, true)
+
+  const weeklyClaim = claimMissionReward({}, weekly.id, monday)
+  assert.equal(weeklyClaim.success, true)
+  assert.equal(claimMissionReward(weeklyClaim.progression, weekly.id, nextDay).success, false)
+  assert.equal(claimMissionReward(weeklyClaim.progression, weekly.id, nextMonday).success, true)
+
+  const missionProgress = {
+    [weekly.id]: {
+      progress: weekly.target,
+      completed: true,
+      claimed: true,
+      cycle: getMissionCycleKey(weekly, monday),
+    },
+  }
+  assert.equal(getCurrentMissionProgress(missionProgress, weekly, monday).claimed, true)
+  assert.equal(getCurrentMissionProgress(missionProgress, weekly, nextDay).claimed, true)
+  assert.equal(getCurrentMissionProgress(missionProgress, weekly, nextMonday).claimed, false)
 })
 
 test('Cosmetics & Badges System', () => {

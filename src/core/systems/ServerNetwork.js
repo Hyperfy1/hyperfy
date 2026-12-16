@@ -17,6 +17,8 @@ import {
 } from '../billing'
 import {
   getProgressionStatus,
+  getCurrentMissionProgress,
+  getMissionCycleKey,
   calculateTier,
   MISSIONS,
   COSMETIC_ITEMS,
@@ -632,7 +634,7 @@ export class ServerNetwork extends System {
   }
 
   onPlayerSessionAvatar = (socket, data) => {
-    this.sendTo(data.networkId, 'playerSessionAvatar', data.avatar)
+    this.sendTo(data.networkId, 'playerSessionAvatar', { avatar: data.avatar })
   }
 
   onAi = async (socket, action) => {
@@ -704,7 +706,8 @@ export class ServerNetwork extends System {
       missionProgress = {}
     }
 
-    const currentProg = missionProgress[missionId] || { progress: 0, completed: false, claimed: false }
+    const claimedAt = moment()
+    const currentProg = getCurrentMissionProgress(missionProgress, mission, claimedAt.toDate())
     if (currentProg.claimed) return // already claimed
 
     // Mark completed and claimed
@@ -712,7 +715,8 @@ export class ServerNetwork extends System {
       progress: Math.max(currentProg.progress, mission.target),
       completed: true,
       claimed: true,
-      claimedAt: moment().toISOString(),
+      cycle: getMissionCycleKey(mission, claimedAt.toDate()),
+      claimedAt: claimedAt.toISOString(),
     }
 
     // Award XP
